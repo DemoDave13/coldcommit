@@ -54,3 +54,7 @@ Suspects are commits, never people, and the game only reads your repo.
 ./cases.py score REPO    # check the method on a repo
 python3 -m unittest      # run the tests
 ```
+
+## License
+
+[MIT](LICENSE)
