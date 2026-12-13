@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""culprit: a detective game played in a git repo's real history.
+"""coldcommit: a detective game played in a git repo's real history.
 
-  culprit.py REPO             a random case
-  culprit.py REPO --case 42   a particular case, to replay or share
+  coldcommit.py REPO             a random case
+  coldcommit.py REPO --case 42   a particular case, to replay or share
 """
 
 import argparse
@@ -314,7 +314,7 @@ def play(repo, game, case, ask=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        prog="culprit", description="A detective game played in a git repo's real history.")
+        prog="coldcommit", description="A detective game played in a git repo's real history.")
     parser.add_argument("repo", nargs="?", default=".", help="default: this folder")
     parser.add_argument("--case", type=int, metavar="N", help="play a particular case")
     parser.add_argument("--candles", type=int, default=CANDLES, metavar="N",
@@ -343,7 +343,7 @@ def main(argv=None):
         print(dim(f"\n  To play this one again: --case {number}"))
         return 0
     except CaseError as e:
-        print(f"culprit: {e}", file=sys.stderr)
+        print(f"coldcommit: {e}", file=sys.stderr)
         return 1
 
 

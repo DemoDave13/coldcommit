@@ -1,4 +1,4 @@
-# culprit
+# coldcommit
 
 A detective game played in a git repo's real history. Somebody fixed a bug.
 Find the commit that let it in.
@@ -24,9 +24,9 @@ You need Python 3.9 or newer, git, and a full clone of a repo with a long
 history and small bug fixes. [jq](https://github.com/jqlang/jq) is a good start.
 
 ```
-git clone https://github.com/DemoDave13/culprit.git
+git clone https://github.com/DemoDave13/coldcommit.git
 git clone https://github.com/jqlang/jq.git
-culprit/culprit.py jq
+coldcommit/coldcommit.py jq
 ```
 
 - `test 32` lights a candle: is the bug in room 32? You have 3.

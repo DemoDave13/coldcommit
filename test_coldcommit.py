@@ -3,7 +3,7 @@ import io
 import unittest
 from unittest import mock
 
-import culprit as g
+import coldcommit as g
 from cases import Case
 from test_cases import Repo, tempfile
 
