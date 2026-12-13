@@ -20,6 +20,7 @@ import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
+from itertools import islice
 from pathlib import Path
 
 ROOMS = 64
@@ -27,7 +28,7 @@ MAX_FIX_LINES = 20      # a bigger fix usually changes more than the bug
 MAX_FIX_FILES = 2
 MAX_CULPRIT_FILES = 20  # bigger commits are imports, renames and reformatting
 MAX_CULPRIT_LINES = 1000
-REWORDED = 0.6          # this similar to a line it replaced: the bug may be older
+REWORDED = 0.5          # this similar to a line it replaced: the bug may be older
 
 FIX = re.compile(r"\b(fix(e[sd]|ing)?|bug|regression|crash(e[sd])?|broken|leak(s|ed)?"
                  r"|overflow|wrong(ly)?|incorrect(ly)?)\b", re.I)
@@ -37,7 +38,7 @@ NOT_A_BUG = re.compile(
     r"|travis|appveyor|github actions|build|makefile|cmake|configure|compil(e|er|ation)"
     r"|revert|merge|bump|release|copyright|clang-tidy|coverity|checksrc"
     r"|building|compilers?|undeclared|uninitiali[sz]ed|unused|shadow(s|ing|ed)?"
-    r"|deprecated|typing|mypy|links?|imports?|includes?)\b|\s-W\w|#if", re.I)
+    r"|deprecated|typing|mypy|docstrings?|documention|mistyped|automated|links?|imports?|includes?)\b|\s-W\w|#if", re.I)
 # A culprit whose own message says it wasn't meant to change behavior.
 TIDYING = re.compile(
     r"\b(tidy|tidied|clean(ed|s|ing)?[ -]?up|cleanups?|renam(e|es|ed|ing)|refactor\w*"
@@ -96,27 +97,41 @@ def is_code(path):
     return bool(CODE.search(path)) and not NOT_CODE.search(path)
 
 
-def find_fixes(repo):
-    """Small bug-fix commits, newest first."""
-    out = git(repo, "log", "--no-merges", "--no-renames", "--numstat", "--no-ext-diff",
-              "--no-textconv", "--format=%x01%H%x00%s%x00%b%x00")
+def fix_titles(repo):
+    """[(sha, subject)] of commits whose title reads like a bug fix, newest first."""
+    out = git(repo, "log", "--no-merges", "--format=%H%x00%s")
+    pairs = (line.split("\0", 1) for line in out.split("\n") if "\0" in line)
+    # A title like "Fix #1477" is no mystery to solve, hence the word count.
+    return [(sha, subject) for sha, subject in pairs if FIX.search(subject)
+            and not NOT_A_BUG.search(subject) and len(subject.split()) >= 4]
+
+
+def small_fixes(repo, shas):
+    """The given commits that are small enough to point at one bug."""
+    if not shas:
+        return []
+    out = git(repo, "log", "--no-walk=unsorted", "--no-renames", "--numstat", "--no-ext-diff",
+              "--no-textconv", "--format=%x01%H%x00%s%x00%b%x00", *shas)
     fixes = []
     for chunk in out.split("\x01")[1:]:
         sha, subject, body, stats = chunk.split("\0", 3)
-        if not FIX.search(subject) or NOT_A_BUG.search(subject):
-            continue
         files, added, removed = [], 0, 0
         for line in stats.strip().splitlines():
             a, r, path = line.split("\t", 2)
             if is_code(path) and a != "-":
                 files.append(path)
                 added, removed = added + int(a), removed + int(r)
-        if len(subject.split()) < 4:
-            continue  # "Fix #1477" is no mystery to solve
         if files and len(files) <= MAX_FIX_FILES and 0 < removed \
                 and added + removed <= MAX_FIX_LINES:
             fixes.append(Fix(sha, subject, body, tuple(files)))
     return fixes
+
+
+def find_fixes(repo):
+    """Every small bug-fix commit, newest first."""
+    shas = [sha for sha, _ in fix_titles(repo)]
+    return [fix for i in range(0, len(shas), 500)
+            for fix in small_fixes(repo, shas[i:i + 500])]
 
 
 def broken_lines(repo, fix):
@@ -226,24 +241,25 @@ def examine(repo, fixes):
         return [(fix, *found) for fix, found in pool.map(look, fixes) if found]
 
 
-def find_cases(repo, count, seed):
+def iter_cases(repo, seed):
+    """Yield cases in an order set by the seed, doing only the work needed."""
     rng = random.Random(seed)
-    fixes = find_fixes(repo)
-    rng.shuffle(fixes)
-    cases = []
-    for start in range(0, len(fixes), 32):
-        for fix, culprit, lines in examine(repo, fixes[start:start + 32]):
+    shas = [sha for sha, _ in fix_titles(repo)]
+    rng.shuffle(shas)
+    for start in range(0, len(shas), 64):
+        for fix, culprit, lines in examine(repo, small_fixes(repo, shas[start:start + 64])):
             names = named_culprits(repo, fix)
             if names and culprit not in names:
                 continue  # the author says it was someone else
             rooms = pick_rooms(repo, fix, culprit, rng)
             if rooms:
                 subject = git(repo, "show", "-s", "--format=%s", culprit).strip()
-                cases.append(Case(fix.sha, culprit, fix.subject, subject, fix.files,
-                                  lines, bool(names), rooms))
-                if len(cases) == count:
-                    return cases
-    return cases
+                yield Case(fix.sha, culprit, fix.subject, subject, fix.files,
+                           lines, bool(names), rooms)
+
+
+def find_cases(repo, count, seed):
+    return list(islice(iter_cases(repo, seed), count))
 
 
 def score(repo):
