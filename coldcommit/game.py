@@ -1,11 +1,13 @@
-#!/usr/bin/env python3
 """coldcommit: a detective game played in a git repo's real history.
 
-  coldcommit.py REPO             a random case
-  coldcommit.py REPO --case 42   a particular case, to replay or share
+  coldcommit REPO             a random case
+  coldcommit REPO --daily     today's case, the same for everyone
+  coldcommit REPO --case 42   a particular case, to replay or share
 """
 
 import argparse
+import datetime
+import hashlib
 import math
 import os
 import random
@@ -14,10 +16,13 @@ import sys
 import textwrap
 from dataclasses import dataclass, field
 
-import scenes
-from cases import NOT_CODE, CaseError, clean, git, is_code, iter_cases
+from . import __version__, scenes
+from .cases import (
+    NOT_CODE, CaseError, clean, fix_titles, git, is_code, iter_cases)
 
 CANDLES, SEARCHES = 3, 5
+URL = "https://github.com/DemoDave13/coldcommit"
+DECK_LIMIT = 1000  # bug-fix titles; listing every case in a bigger repo is slow
 LOOK_AHEAD = 8  # cases to consider when looking for one with a fair clue
 
 HELP = """\
@@ -119,10 +124,10 @@ def has_clue(title, room):
     return bool(words(title) & words(" ".join([room.title, *(f[0] for f in room.files[:5])])))
 
 
-def choose_case(repo, number):
-    """(case, rooms) for this case number, preferring one with a fair clue."""
+def choose_case(repo, number, tip="HEAD", turn=None):
+    """(case, rooms) for this case number or day, preferring one with a fair clue."""
     first = None
-    for tried, case in enumerate(iter_cases(repo, f"case {number}"), 1):
+    for tried, case in enumerate(iter_cases(repo, f"case {number}", tip, turn), 1):
         rooms = load_rooms(repo, case.rooms)
         first = first or (case, rooms)
         if has_clue(case.subject, rooms[case.rooms.index(case.culprit)]):
@@ -130,6 +135,56 @@ def choose_case(repo, number):
         if tried == LOOK_AHEAD:
             break
     return first
+
+
+def daily_cutoff(day):
+    """The latest 1 January or 1 July that is at least about six months back.
+
+    Daily cases come from history before this, so copies of a repo agree on the
+    case as long as each was updated some time in the last six months.
+    """
+    return datetime.date(day.year, 1, 1) if day.month > 6 else \
+        datetime.date(day.year - 1, 7, 1)
+
+
+def daily_tip(repo, day):
+    """The last commit on the main line before the cutoff."""
+    sha = git(repo, "rev-list", "--first-parent", "--max-count=1",
+              f"--before={daily_cutoff(day)}T00:00:00Z", "HEAD", "--").strip()
+    if not sha:
+        raise CaseError("this repo is too young for a daily case; play without --daily")
+    return sha
+
+
+def choose_daily(repo, day):
+    """The day's (case, rooms), avoiding repeats for as long as possible."""
+    tip, turn = daily_tip(repo, day), day.toordinal()
+    if len(fix_titles(repo, tip)) > DECK_LIMIT:
+        return choose_case(repo, f"daily {day}", tip, turn)
+    # A small repo would soon repeat itself, so find every case and deal them in
+    # turn, like a deck: none comes back until all have been played.
+    fair, rest = {}, {}
+    for case in iter_cases(repo, "daily", tip):
+        rooms = load_rooms(repo, case.rooms)
+        clue = has_clue(case.subject, rooms[case.rooms.index(case.culprit)])
+        (fair if clue else rest).setdefault(case.culprit, (case, rooms))
+    deck = list((fair or rest).values())
+    return deck[turn % len(deck)] if deck else None
+
+
+def share_text(name, day, game, case, accused):
+    """A result to show friends, with nothing in it that helps solve the case."""
+    won = accused == game.guilty
+    # Friends whose tags match played the same case. It can't be turned back
+    # into the commits it was made from.
+    tag = hashlib.sha256(f"{case.fix} {case.culprit}".encode()).hexdigest()[:4]
+    used = [len(game.tested), len(game.searched)]
+    return "\n".join([
+        f"coldcommit daily {day} - {clean(name)} #{tag}",
+        "Case closed" if won else "The culprit got away",
+        f"{used[0]} of {used[0] + game.candles} candles, "
+        f"{used[1]} of {used[1] + game.searches} searches",
+        URL])
 
 
 def evidence(repo, case):
@@ -238,9 +293,9 @@ def describe(number, room):
     return "\n".join(lines)
 
 
-def intro(game, case, name, number):
+def intro(game, case, name, number, title=None):
     return "\n".join([
-        "", bold(f"  THE {clean(name).upper()} CASE, No. {number}"), "",
+        "", bold(f"  THE {clean(name).upper()} CASE, {title or f'No. {number}'}"), "",
         mood(scenes.opening(number)), "",
         yellow(wrap(f'"{headline(case.subject)}"', "    ")), "",
         wrap(f"That was the fix, long after the crime. {len(game.rooms)} commits are lined "
@@ -281,7 +336,7 @@ def verdict(repo, game, case, accused, number=0):
 
 
 def play(repo, game, case, ask=None, number=0):
-    """Run the game to its end. True if solved, False if not, None if abandoned."""
+    """Run the game to its end. The room accused, or None if abandoned."""
     while True:
         try:
             typed = (ask or input)("\n> ").strip().lower()
@@ -344,43 +399,63 @@ def play(repo, game, case, ask=None, number=0):
             print(f"  It can't be room {room}: that commit changed no code.")
         else:
             print(verdict(repo, game, case, room, number))
-            return room == game.guilty
+            return room
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="coldcommit", description="A detective game played in a git repo's real history.")
     parser.add_argument("repo", nargs="?", default=".", help="default: this folder")
-    parser.add_argument("--case", type=int, metavar="N", help="play a particular case")
+    which = parser.add_mutually_exclusive_group()
+    which.add_argument("--case", type=int, metavar="N", help="play a particular case")
+    which.add_argument("--daily", nargs="?", const="today", metavar="DATE",
+                       help="play today's case, or an earlier day's (YYYY-MM-DD)")
     parser.add_argument("--candles", type=int, default=CANDLES, metavar="N",
                         help=f"default {CANDLES}; 2 is hard, 4 is easy")
     parser.add_argument("--searches", type=int, default=SEARCHES, metavar="N",
                         help=f"more is easier (default {SEARCHES})")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = parser.parse_args(argv)
     if min(args.candles, args.searches) < 0:
         parser.error("candles and searches can't be negative")
-    number = random.randint(1, 9999) if args.case is None else args.case
+    number, day, title = args.case, None, None
+    if args.daily:
+        today = datetime.date.today()
+        try:
+            day = today if args.daily == "today" else datetime.date.fromisoformat(args.daily)
+        except ValueError:
+            parser.error("--daily takes a date like 2026-01-31; put the repo before it")
+        if day > today:
+            parser.error("that case hasn't happened yet")
+        number, title = f"daily {day}", f"{day.day} {day:%B %Y}"
+    elif number is None:
+        number = random.randint(1, 9999)
     try:
         top = git(args.repo, "rev-parse", "--absolute-git-dir").strip()
         name = os.path.basename(os.path.dirname(top) if top.endswith("/.git") else top)
         if sys.stdout.isatty():
             print(dim("  Digging through old commits..."))
-        found = choose_case(args.repo, number)
+        if git(args.repo, "rev-parse", "--is-shallow-repository").strip() == "true":
+            raise CaseError("this copy is missing its older history; "
+                            "run `git fetch --unshallow` in it first")
+        found = choose_daily(args.repo, day) if day else choose_case(args.repo, number)
         if not found:
             print("  No good cases in this repo. It needs a longer history with small "
                   "bug fixes in it.")
             return 1
         case, rooms = found
         game = Game(rooms, case.rooms.index(case.culprit) + 1, args.candles, args.searches)
-        print(intro(game, case, name.removesuffix(".git"), number))
-        if play(args.repo, game, case, number=number) is None:
+        name = name.removesuffix(".git")
+        print(intro(game, case, name, number, title))
+        accused = play(args.repo, game, case, number=number)
+        if accused is None:
             print(mood("You put on your coat. The case stays open."))
-        print(dim(f"\n  To play this one again: --case {number}"))
+        elif day:
+            print("\n  To share, with no spoilers:\n")
+            print(share_text(name, day, game, case, accused))
+        print(dim("\n  To play this one again: " + (f"--daily {day}" if day else
+                                                     f"--case {number}")))
         return 0
     except CaseError as e:
         print(f"coldcommit: {e}", file=sys.stderr)
         return 1
-
-
-if __name__ == "__main__":
-    sys.exit(main())

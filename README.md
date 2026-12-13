@@ -26,15 +26,27 @@ Find the commit that let it in.
   The culprit is in rooms 1-32.
 ```
 
-## Play
+## Install
 
-You need Python 3.9 or newer, git, and a full clone of a repo with a long
-history and small bug fixes. [jq](https://github.com/jqlang/jq) is a good start.
+You need git, Python 3.9 or newer, and [pipx](https://pipx.pypa.io) or
+[uv](https://docs.astral.sh/uv/):
 
 ```
-git clone https://github.com/DemoDave13/coldcommit.git
+pipx install git+https://github.com/DemoDave13/coldcommit
+uv tool install git+https://github.com/DemoDave13/coldcommit
+```
+
+Either one gives you a `coldcommit` command. To run it without installing, clone
+this repo and use `python3 -m coldcommit` from inside it.
+
+## Play
+
+Point it at a full clone of any repo with a long history and small bug fixes.
+[jq](https://github.com/jqlang/jq) is a good start.
+
+```
 git clone https://github.com/jqlang/jq.git
-coldcommit/coldcommit.py jq
+coldcommit jq
 ```
 
 - `test 32` lights a candle: is the bug in room 32? You have 3.
@@ -49,6 +61,22 @@ description says is true of that commit.
 `--case 21` plays a particular case. The same number gives the same case as long
 as the repo's history and the game's version are the same. `--candles 2` is hard, and 4 is easy.
 
+## Daily case
+
+`coldcommit jq --daily` is the same case for everyone who plays jq that day. It
+ends with a result you can share without spoiling anything:
+
+```
+coldcommit daily 2026-12-13 - jq #5dfa
+Case closed
+2 of 3 candles, 4 of 5 searches
+```
+
+If your friend's `#` tag is different, you didn't play the same case. Run
+`git pull` in the repo and make sure you both have the same version of the game.
+Daily cases only use history that's at least six months old, so a copy updated
+since then is fine. `--daily 2026-12-01` plays an earlier day.
+
 ## Are the culprits real?
 
 Mostly. A case starts from a small bug fix, and the culprit is the commit that
@@ -59,9 +87,9 @@ systemd. The verdict tells you when a culprit is confirmed that way.
 Suspects are commits, never people, and the game only reads your repo.
 
 ```
-./cases.py find REPO     # list cases (spoilers!)
-./cases.py score REPO    # check the method on a repo
-python3 -m unittest      # run the tests
+python3 -m coldcommit.cases find REPO     # list cases (spoilers!)
+python3 -m coldcommit.cases score REPO    # check the method on a repo
+python3 -m unittest                       # run the tests
 ```
 
 ## License

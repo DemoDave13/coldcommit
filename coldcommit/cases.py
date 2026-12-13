@@ -1,8 +1,8 @@
-#!/usr/bin/env python3
 """Find real bugs, and the commits that caused them, in a repo's history.
 
-  cases.py find REPO     list cases good enough to play
-  cases.py score REPO    check the method against fixes that name their culprit
+  python3 -m coldcommit.cases find REPO     list cases good enough to play
+  python3 -m coldcommit.cases score REPO    check the method against fixes that
+                                            name their culprit
 
 A case starts from a commit that fixed something. The lines it removed were the
 broken ones, so whichever commit wrote them is the likely culprit. Only clear-cut
@@ -97,9 +97,9 @@ def is_code(path):
     return bool(CODE.search(path)) and not NOT_CODE.search(path)
 
 
-def fix_titles(repo):
+def fix_titles(repo, tip="HEAD"):
     """[(sha, subject)] of commits whose title reads like a bug fix, newest first."""
-    out = git(repo, "log", "--no-merges", "--format=%H%x00%s")
+    out = git(repo, "log", "--no-merges", "--format=%H%x00%s", tip, "--")
     pairs = (line.split("\0", 1) for line in out.split("\n") if "\0" in line)
     # A title like "Fix #1477" is no mystery to solve, hence the word count.
     return [(sha, subject) for sha, subject in pairs if FIX.search(subject)
@@ -241,11 +241,22 @@ def examine(repo, fixes):
         return [(fix, *found) for fix, found in pool.map(look, fixes) if found]
 
 
-def iter_cases(repo, seed):
-    """Yield cases in an order set by the seed, doing only the work needed."""
+def iter_cases(repo, seed, tip="HEAD", turn=None):
+    """Yield cases in an order set by the seed, doing only the work needed.
+
+    Only fixes in the history of `tip` are used, so the same tip and seed give the
+    same cases however many commits have landed since. Consecutive turns, such as
+    days, start far apart in one fixed order, so cases take a long time to repeat.
+    """
     rng = random.Random(seed)
-    shas = [sha for sha, _ in fix_titles(repo)]
-    rng.shuffle(shas)
+    shas = [sha for sha, _ in fix_titles(repo, tip)]
+    if turn is None:
+        rng.shuffle(shas)
+    else:
+        random.Random("turns").shuffle(shas)
+        # Steps of the golden ratio spread any number of turns evenly.
+        start = int(turn * 0.6180339887498949 % 1 * len(shas))
+        shas = shas[start:] + shas[:start]
     for start in range(0, len(shas), 64):
         for fix, culprit, lines in examine(repo, small_fixes(repo, shas[start:start + 64])):
             names = named_culprits(repo, fix)
@@ -276,7 +287,7 @@ def clean(text):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="cases.py", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(prog="coldcommit.cases", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     find = sub.add_parser("find", help="list cases good enough to play")
     find.add_argument("repo", type=Path)
@@ -312,7 +323,7 @@ def main(argv=None):
                   "repo with a longer history and small bug fixes.")
         return 0 if cases else 1
     except CaseError as e:
-        print(f"cases.py: {e}", file=sys.stderr)
+        print(f"coldcommit.cases: {e}", file=sys.stderr)
         return 1
 
 

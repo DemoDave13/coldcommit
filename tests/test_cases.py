@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import cases as c
+from coldcommit import cases as c
 
 
 class Repo:
