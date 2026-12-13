@@ -4,6 +4,7 @@ import unittest
 from unittest import mock
 
 import coldcommit as g
+import scenes
 from cases import Case
 from test_cases import Repo, tempfile
 
@@ -79,11 +80,38 @@ class GameTests(unittest.TestCase):
         game.rooms[0] = room(path="docs/a.py")
         game.test(32)
         game.search(3)
-        _, row, marks, _ = g.draw_map(game).split("\n")
-        self.assertEqual(len(row), 66)
-        self.assertEqual(row[2], "_")
-        self.assertEqual((row[2 + 31], row[2 + 32]), (row[3], "."))
-        self.assertEqual((marks[2 + 2], marks[2 + 31]), ("s", "!"))
+        ruler, _, row, marks, *_ = g.draw_map(game).split("\n")
+        self.assertEqual(len(row), 2 + 1 + 64 + 1)
+        self.assertEqual(ruler[3], "1")
+        row, marks = row[3:], marks[3:]
+        self.assertEqual(row[0], "_")
+        self.assertEqual((row[31], row[32]), (row[1], "."))
+        self.assertEqual((marks[2], marks[31]), ("s", "!"))
+
+    def test_descriptions_are_true(self):
+        def say(size=10, added=10, removed=0, files=1, tests=False, hour=12, weekend=False):
+            return scenes.describe(size, added, removed, files, tests, hour, weekend)
+        self.assertIn("fresh", say())
+        self.assertIn("stripped", say(added=0, removed=10))
+        self.assertIn("moved around", say(added=5, removed=5))
+        self.assertIn("no code changed", say(size=0))
+        self.assertIn("witness", say(tests=True))
+        self.assertIn("dead of night", say(hour=3, weekend=True))
+        self.assertIn("weekend", say(weekend=True))
+        for word in ("night", "weekend", "witness", "Doors", "stripped"):
+            self.assertNotIn(word, say())
+
+    def test_descriptions_dont_know_who_did_it(self):
+        one, two = self.game(5), self.game(6)
+        self.assertEqual(g.describe(5, one.rooms[4]), g.describe(5, two.rooms[4]))
+
+    def test_replays_read_the_same(self):
+        self.assertEqual(scenes.opening(21), scenes.opening(21))
+        self.assertEqual(len({scenes.opening(n) for n in range(200)}), len(scenes.OPENINGS))
+
+    def test_fits_a_normal_terminal(self):
+        _, out = self.play(self.game(20), "help", "t 32", "s 5", "notes", "a 21")
+        self.assertLessEqual(max(map(len, out.split("\n"))), 80)
 
     def test_headline_hides_hashes_and_escapes(self):
         self.assertEqual(g.headline("fix \x1b[31mcrash from b88f980a7 in defaced"),

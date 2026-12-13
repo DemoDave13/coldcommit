@@ -6,16 +6,24 @@ Find the commit that let it in.
 ```
   THE JQ CASE, No. 21
 
-  Long after the crime, somebody wrote this in the log:
+  Rain taps at the windows. The log lies open on the desk, and somebody has
+  underlined one entry twice.
 
     "Fix NUL truncation in the JSON parser"
 
-  1       9       17      25      33      41      49      57
-  ▂▂▂▅▆▂_▁▆▂█▂▂▃_▃▃▄█▅▂__▂_▃▂▂▅▃▃▃................................
-                                 !
-  ! bug here
+> test 32
+  The flame gutters and turns blue.
+  The bug is here. It got in here or earlier.
 
-  The culprit is in rooms 1-32. You have 2 candles and 5 searches left.
+   1       9       17      25      33      41      49      57
+  ╭────────────────────────────────────────────────────────────────╮
+  │▂▂▂▅▆▂_▁▆▂█▂▂▃_▃▃▄█▅▂__▂_▃▂▂▅▃▃▃................................│
+  │                               !                                │
+  ╰────────────────────────────────────────────────────────────────╯
+   ! bug here
+
+  i i .  2 candles    o o o o o  5 searches
+  The culprit is in rooms 1-32.
 ```
 
 ## Play
@@ -35,10 +43,11 @@ coldcommit/coldcommit.py jq
 
 Each room is a commit, oldest first. Taller rooms changed more code, and a room
 drawn as `_` changed none, so it's innocent. Three candles can't find the
-culprit by halving alone, so read the clues.
+culprit by halving alone, so read the clues. The scenery helps: whatever a room's
+description says is true of that commit.
 
 `--case 21` plays a particular case. The same number gives the same case as long
-as the repo's history is the same. `--candles 2` is hard, and 4 is easy.
+as the repo's history and the game's version are the same. `--candles 2` is hard, and 4 is easy.
 
 ## Are the culprits real?
 

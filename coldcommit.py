@@ -14,7 +14,8 @@ import sys
 import textwrap
 from dataclasses import dataclass, field
 
-from cases import CaseError, clean, git, is_code, iter_cases
+import scenes
+from cases import NOT_CODE, CaseError, clean, git, is_code, iter_cases
 
 CANDLES, SEARCHES = 3, 5
 LOOK_AHEAD = 8  # cases to consider when looking for one with a fair clue
@@ -26,6 +27,7 @@ HELP = """\
   map         show the rooms again
   notes       reread what you've found
   quit        walk away
+Whatever a room's description tells you is true of that commit.
 Short forms work too: t 32, s 17, a 17, m, n, q."""
 
 COMMON = set("""the and for with when from not that this into are was use used using add
@@ -39,6 +41,8 @@ class Room:
     title: str
     when: str
     files: tuple  # (path, lines added, lines removed)
+    hour: int = 12
+    weekend: bool = False
 
     @property
     def size(self):
@@ -98,7 +102,8 @@ def load_rooms(repo, shas):
         for line in stats.strip().splitlines():
             added, removed, path = line.split("\t", 2)
             files.append((path, *(0 if n == "-" else int(n) for n in (added, removed))))
-        rooms.append(Room(sha, title, when, tuple(files)))
+        rooms.append(Room(sha, title, when, tuple(files), int(when[-5:-3]),
+                          when[:3] in ("Sat", "Sun")))
     return rooms
 
 
@@ -154,6 +159,8 @@ def dim(t): return paint("2", t)
 def red(t): return paint("31", t)
 def green(t): return paint("32", t)
 def yellow(t): return paint("33", t)
+def cyan(t): return paint("36", t)
+def mood(text): return paint("3", wrap(text))
 
 
 def headline(title):
@@ -170,40 +177,60 @@ def plural(n, word, many=None):
     return f"{n} {word if n == 1 else many or word + 's'}"
 
 
+def glyphs():
+    """Drawing characters, or plain ones if the terminal can't show them."""
+    fancy = "▁▂▃▄▅▆▇█", "╭─╮│╰╯"
+    try:
+        "".join(fancy).encode(sys.stdout.encoding or "ascii")
+        return fancy
+    except UnicodeEncodeError:
+        return "12345678", "+-+|++"
+
+
 def draw_map(game):
     """One column per room: taller changed more code, a dot is ruled out."""
-    try:
-        bars = "▁▂▃▄▅▆▇█"
-        bars.encode(sys.stdout.encoding or "ascii")
-    except UnicodeEncodeError:
-        bars = "12345678"
-    ruler = "".join(f"{n:<8}" for n in range(1, len(game.rooms) + 1, 8))
+    bars, (nw, line, ne, side, sw, se) = glyphs()
+    width = len(game.rooms)
+    ruler = "".join(f"{n:<8}" for n in range(1, width + 1, 8))[:width]
     row = marks = ""
     for n, room in enumerate(game.rooms, 1):
-        possible = game.low <= n <= game.high
         bar = bars[min(7, int(math.log2(1 + room.size) * 0.8))] if room.size else "_"
-        row += bar if possible else "."
-        marks += {True: "!", False: "x"}.get(game.tested.get(n),
-                                             "s" if n in game.searched else " ")
-    lines = [dim("  " + ruler.rstrip()), "  " + row]
-    if marks.strip():
-        lines.append("  " + marks.rstrip())
-        key = [text for mark, text in (("!", "! bug here"), ("x", "x no bug yet"),
-                                       ("s", "s searched")) if mark in marks]
-        lines.append(dim("  " + "   ".join(key)))
+        row += (dim(".") if not game.low <= n <= game.high else
+                cyan(bar) if n in game.searched else yellow(bar) if room.size else dim(bar))
+        marks += (red("!") if game.tested.get(n) else green("x") if n in game.tested else
+                  cyan("s") if n in game.searched else " ")
+    lines = [dim(f"   {ruler.rstrip()}"), dim(f"  {nw}{line * width}{ne}"),
+             f"  {dim(side)}{row}{dim(side)}", f"  {dim(side)}{marks}{dim(side)}",
+             dim(f"  {sw}{line * width}{se}")]
+    key = [text for used, text in ((True in game.tested.values(), "! bug here"),
+                                   (False in game.tested.values(), "x no bug yet"),
+                                   (game.searched, "s searched")) if used]
+    if key:
+        lines.append(dim("   " + "   ".join(key)))
     return "\n".join(lines)
 
 
 def status(game):
+    def tally(left, spent, mark, colour):
+        return " ".join([colour(mark)] * left + [dim(".")] * spent)
     left = game.high - game.low + 1
     where = f"room {game.low}" if left == 1 else f"rooms {game.low}-{game.high}"
-    return (f"  The culprit is in {where}. You have {plural(game.candles, 'candle')} and "
-            f"{plural(game.searches, 'search', 'searches')} left.")
+    return "\n".join([
+        f"  {tally(game.candles, len(game.tested), 'i', yellow)}  "
+        f"{plural(game.candles, 'candle')}    "
+        f"{tally(game.searches, len(game.searched), 'o', cyan)}  "
+        f"{plural(game.searches, 'search', 'searches')}",
+        f"  The culprit is in {bold(where)}."])
 
 
 def describe(number, room):
     lines = [f"  {bold(f'Room {number}')}  {dim(room.when)}",
-             wrap(f'"{headline(room.title)}"', "    ")]
+             wrap(f'"{headline(room.title)}"', "    "),
+             paint("3", wrap(scenes.describe(
+                 room.size, sum(f[1] for f in room.files), sum(f[2] for f in room.files),
+                 len(room.files), any(NOT_CODE.search(f[0]) and "test" in f[0].lower()
+                                      for f in room.files),
+                 room.hour, room.weekend), "    "))]
     for path, added, removed in room.files[:5]:
         lines.append(f"    {clean(path)}  {dim(f'+{added} -{removed}')}")
     if len(room.files) > 5:
@@ -214,26 +241,28 @@ def describe(number, room):
 def intro(game, case, name, number):
     return "\n".join([
         "", bold(f"  THE {clean(name).upper()} CASE, No. {number}"), "",
-        "  Long after the crime, somebody wrote this in the log:", "",
+        mood(scenes.opening(number)), "",
         yellow(wrap(f'"{headline(case.subject)}"', "    ")), "",
-        wrap(f"{len(game.rooms)} commits are lined up below, oldest first, one to a room. "
-             "One of them let the bug in, and it has been in every room since. "
+        wrap(f"That was the fix, long after the crime. {len(game.rooms)} commits are lined "
+             "up below, oldest first, one to a room. One of them let the bug in, and it "
+             "has been in every room since. "
              "Taller rooms changed more code, and a room drawn as _ changed none, so "
              "it's innocent."), "",
         draw_map(game), "", status(game), dim("  Type help for what you can do.")])
 
 
-def verdict(repo, game, case, accused):
+def verdict(repo, game, case, accused, number=0):
     guilty = game.rooms[game.guilty - 1]
     lines = [""]
     if accused == game.guilty:
-        spare = game.candles + game.searches
-        lines.append(green(bold("  CASE CLOSED. You got it.")) + (
-            f" With {plural(game.candles, 'candle')} and "
-            f"{plural(game.searches, 'search', 'searches')} to spare." if spare else ""))
+        lines += [green(bold("  CASE CLOSED. You got it.")),
+                  mood(scenes.rating(game.candles, game.searches))]
     else:
+        away = abs(accused - game.guilty)
         lines += [red(bold(f"  WRONG COMMIT. Room {accused} was innocent.")),
-                  wrap(f'It was only "{headline(game.rooms[accused - 1].title)}"')]
+                  mood(scenes.escaped(number)),
+                  wrap(f"You were {plural(away, 'room')} away. All that happened in there:"),
+                  wrap(f'"{headline(game.rooms[accused - 1].title)}"', "    ")]
     lines += ["", "  The culprit:", describe(game.guilty, guilty), "",
               "  The evidence, from the fix that came later:"]
     diff = evidence(repo, case)
@@ -251,7 +280,7 @@ def verdict(repo, game, case, accused):
     return "\n".join(lines)
 
 
-def play(repo, game, case, ask=None):
+def play(repo, game, case, ask=None, number=0):
     """Run the game to its end. True if solved, False if not, None if abandoned."""
     while True:
         try:
@@ -291,9 +320,12 @@ def play(repo, game, case, ask=None):
             elif not game.candles:
                 print("  You're out of candles. Search, or accuse someone.")
             else:
-                print(f"  {red('The bug is here.')} It got in here or earlier."
-                      if game.test(room) else
+                here = game.test(room)
+                print(mood(scenes.candle(here, number, room)))
+                print(f"  {red('The bug is here.')} It got in here or earlier." if here else
                       f"  {green('No bug here.')} It got in later.")
+                if not game.candles:
+                    print(mood(scenes.LAST_CANDLE))
                 print("\n" + draw_map(game) + "\n\n" + status(game))
         elif not game.low <= room <= game.high and room not in game.searched:
             print(f"  It can't be room {room}: your candles ruled it out.")
@@ -301,14 +333,17 @@ def play(repo, game, case, ask=None):
             if not game.searches and room not in game.searched:
                 print("  You have no searches left. Read your notes, then accuse someone.")
             else:
+                fresh = room not in game.searched
                 print(describe(room, game.search(room)))
+                if fresh and not game.searches:
+                    print(mood(scenes.LAST_SEARCH))
                 print(dim(f"    {plural(game.searches, 'search', 'searches')} left"))
         elif not game.low <= room <= game.high:  # searched before it was ruled out
             print(f"  It can't be room {room}: your candles ruled it out.")
         elif not game.rooms[room - 1].size:
             print(f"  It can't be room {room}: that commit changed no code.")
         else:
-            print(verdict(repo, game, case, room))
+            print(verdict(repo, game, case, room, number))
             return room == game.guilty
 
 
@@ -338,8 +373,8 @@ def main(argv=None):
         case, rooms = found
         game = Game(rooms, case.rooms.index(case.culprit) + 1, args.candles, args.searches)
         print(intro(game, case, name.removesuffix(".git"), number))
-        if play(args.repo, game, case) is None:
-            print("  The case stays open.")
+        if play(args.repo, game, case, number=number) is None:
+            print(mood("You put on your coat. The case stays open."))
         print(dim(f"\n  To play this one again: --case {number}"))
         return 0
     except CaseError as e:
